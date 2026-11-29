@@ -11,7 +11,7 @@ import {
   LogOut,
   Globe,
 } from "lucide-react";
-import { useTheme } from "../theme/ThemeContext";
+import { useTheme } from "../theme/useTheme";
 
 interface HeaderProps {
   onMenuClick: () => void;
