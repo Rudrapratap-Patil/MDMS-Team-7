@@ -2,3 +2,7 @@ node_modules/
 dist/
 *.tsbuildinfo
 .env
+.mdms/
+.env
+.env.*
+!.env.example

@@ -18,3 +18,16 @@
 @media(max-width:720px){.sidebar{position:fixed;left:-260px;top:0;bottom:0;transition:left .2s}.sidebar.show{left:0}.scrim{position:fixed;inset:0;background:#101a2b66;border:0;z-index:8}.mobile-menu{display:grid}.topbar{padding:0 14px;height:68px}.topbar .eyebrow{display:none}.top-actions{gap:6px}.profile-btn span,.language{display:none}.content{padding:22px 14px}.page-head{align-items:flex-start;flex-direction:column}.page-head h1{font-size:21px}.stats-grid,.stats-grid:has(.stat-card:nth-child(3):last-child){grid-template-columns:repeat(2,minmax(0,1fr))}.welcome-banner{padding:20px}.welcome-banner h2{font-size:18px}.panel{padding:14px}.panel-head{align-items:flex-start;flex-direction:column}.segmented{max-width:100%}.settings-grid{grid-template-columns:1fr}.auth-card{padding:35px 24px}.role-buttons{flex-wrap:wrap}.role-buttons button{min-width:30%}}
 @media(max-width:420px){.stats-grid,.stats-grid:has(.stat-card:nth-child(3):last-child){grid-template-columns:1fr 1fr}.stat-card{padding:13px}.stat-card strong{font-size:20px}.top-actions .icon-btn{padding:4px}.profile-btn{padding:3px}}
 @media print{.sidebar,.topbar,.head-actions,.quick-panel{display:none!important}.content{padding:0}.panel,.table-card{box-shadow:none}}
+
+/* Shared Phase 2 forms and tables use the team's existing theme. */
+.md-stack,.md-field {display:grid;gap:.8rem}
+.md-actions {display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+.md-panel {background:var(--panel,Canvas);color:var(--text,CanvasText);padding:1rem;border-radius:12px;overflow-x:auto}
+.md-panel table {width:100%;border-collapse:collapse}
+.md-panel th,.md-panel td {text-align:left;padding:.55rem}
+.md-chart-area {height:285px;--md-chart:#5965e8;--md-muted:currentColor}
+.top-actions details {position:relative}
+.top-actions details .md-panel {position:absolute;right:0;width:18rem;z-index:3}
+@media print {.sidebar,.topbar,button {display:none!important}}
+
+.md-stack[hidden]{display:none}

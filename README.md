@@ -72,3 +72,17 @@ The generator creates 12-month bill histories for all 48 customers. Daily readin
 
 ## Git workflow
 Do not commit directly to `main`. Create a feature branch, commit your work, push it and open a Pull Request for teammate review.
+
+## Phase 2 on the team application
+
+Run `npm ci` and `npm run dev:all`, then open the Vite URL. The team fixture in `db.json` is the source for the first launch. The API saves subsequent changes in `.mdms/runtime.json`. Set `MDMS_DB` to a fresh file path to run a separate demo. Regenerating the original sample fixture does not reset an existing runtime database.
+
+| Role | Demo account |
+| --- | --- |
+| Enterprise | enterprise@mdms.com |
+| Mangalore zone administrator | admin.mangalore@mdms.com |
+| Customer | rahul.kumar.1@example.com |
+
+Seeded accounts use the training password `Training2026`. New accounts receive an individually generated password. The local training mailbox at `/dev/mailbox` implements the brief's email-preview option and contains demo credentials and single-use reset links. Use fictional data on your local machine. Restarting the API ends existing sessions.
+
+The Enterprise map needs a Google Maps JavaScript API browser key. Copy `.env.example` to `.env`, set `VITE_GOOGLE_MAPS_KEY`, restrict it to your demo origin and restart Vite. Run `npm run build` and `npm run lint` to check changes.
