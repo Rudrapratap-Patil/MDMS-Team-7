@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
+import { downloadPdf } from "../features/workspace/data";
 import { api } from "../services/api";
 import { PageHeader, DataTable } from "../components/UI";
 import type { Bill, Meter, Zone, BillDay, User } from "../types";
@@ -104,7 +105,7 @@ export default function DetailPage({
     <>
       <PageHeader
         title={title}
-        subtitle="Read-only details loaded from JSON Server."
+        subtitle="Account-scoped details loaded from JSON Server."
       />
 
       <div className="panel">
@@ -122,9 +123,28 @@ export default function DetailPage({
         )}
 
         {kind === "bill" && (
-          <button className="secondary-btn" onClick={() => window.print()}>
-            Print bill
-          </button>
+          <>
+            <button
+              className="secondary-btn"
+              disabled={!record}
+              onClick={() =>
+                record &&
+                downloadPdf("Bill " + record.id, [
+                  ...Object.entries(record).map(
+                    ([key, value]) => key + ": " + value,
+                  ),
+                  ...rows.map(
+                    (r) => r.date + " | " + r.consumption + " kWh | " + r.cost,
+                  ),
+                ])
+              }
+            >
+              Download PDF
+            </button>
+            <button className="secondary-btn" onClick={() => window.print()}>
+              Print bill
+            </button>
+          </>
         )}
       </div>
 

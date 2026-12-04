@@ -1,9 +1,133 @@
+import API from "../services/http";
+import {
+  clearSession,
+  message,
+  setUser,
+  type SessionUser,
+} from "../features/auth/session";
 import { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { Zap, Eye, EyeOff, ArrowRight } from "lucide-react";
-export default function Login(){
- const [email,setEmail]=useState("customer@mdms.com"),[password,setPassword]=useState("demo123"),[show,setShow]=useState(false),[error,setError]=useState("");
- const nav=useNavigate();
- function submit(e:React.FormEvent){e.preventDefault();if(!/^\S+@\S+\.\S+$/.test(email)){setError("Enter a valid email address.");return;}if(password.length<6){setError("Password must be at least 6 characters.");return;}nav("/user/dashboard");}
- return <div className="auth-page"><div className="auth-card"><div className="auth-brand"><span><Zap/></span><b>MDMS</b></div><div className="auth-intro"><div className="eyebrow">WELCOME BACK</div><h1>Sign in to your workspace</h1><p>Access your electricity data, bills and insights.</p></div><form onSubmit={submit} className="form"><label>Email address<input value={email} onChange={e=>setEmail(e.target.value)} type="email" placeholder="name@example.com"/></label><label>Password<div className="password-wrap"><input value={password} onChange={e=>setPassword(e.target.value)} type={show?"text":"password"} placeholder="Enter password"/><button type="button" onClick={()=>setShow(!show)}>{show?<EyeOff size={18}/>:<Eye size={18}/>}</button></div></label><div className="form-between"><label className="check"><input type="checkbox"/> Remember me</label><Link to="/forgot-password">Forgot password?</Link></div>{error&&<div className="error">{error}</div>}<button className="primary-btn">Sign in <ArrowRight size={17}/></button></form><div className="role-switch"><div className="eyebrow">PHASE 1 DEMO · TEMPORARY ROLE SWITCH</div><div className="role-buttons"><button onClick={()=>nav("/user/dashboard")}>End-user</button><button onClick={()=>nav("/zone/dashboard")}>Zone admin</button><button onClick={()=>nav("/enterprise/dashboard")}>Enterprise</button></div></div><p className="auth-note">Demo only. Real authentication is not included in Phase 1.</p></div><div className="auth-side"><div className="side-content"><div className="side-kicker">SMARTER ENERGY. CLEARER INSIGHTS.</div><h2>Every meter tells a story. Make it count.</h2><p>One connected view for customers, zone teams and enterprise operations.</p><div className="energy-graphic"><div className="energy-circle">⚡</div><div className="energy-line"/></div><div className="side-stats"><div><b>4</b><span>Zones</span></div><div><b>48+</b><span>Customers</span></div><div><b>360°</b><span>Visibility</span></div></div></div></div></div>;
+export default function Login() {
+  const [email, setEmail] = useState(""),
+    [password, setPassword] = useState(""),
+    [show, setShow] = useState(false),
+    [error, setError] = useState("");
+  const nav = useNavigate();
+  const [query] = useSearchParams(),
+    [busy, setBusy] = useState(false);
+  async function submit(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    if (busy) return;
+    const remember = new FormData(e.currentTarget).has("remember");
+    setBusy(true);
+    setError("");
+    try {
+      const { data } = await API.post<{ user: SessionUser; token: string }>(
+        "/auth/login",
+        { email, password },
+      );
+      clearSession();
+      (remember ? localStorage : sessionStorage).setItem(
+        "mdms.token",
+        data.token,
+      );
+      setUser(data.user);
+      const next = query.get("next");
+      nav(
+        next === "/profile" || next?.startsWith("/" + data.user.area + "/")
+          ? next
+          : "/" + data.user.area + "/dashboard",
+        { replace: true },
+      );
+    } catch (error) {
+      setError(message(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div className="auth-page">
+      <div className="auth-card">
+        <div className="auth-brand">
+          <span>
+            <Zap />
+          </span>
+          <b>MDMS</b>
+        </div>
+        <div className="auth-intro">
+          <div className="eyebrow">WELCOME BACK</div>
+          <h1>Sign in to your workspace</h1>
+          <p>Access your electricity data, bills and insights.</p>
+        </div>
+        <form onSubmit={submit} className="form">
+          <label>
+            Email address
+            <input
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              type="email"
+              placeholder="name@example.com"
+            />
+          </label>
+          <label>
+            Password
+            <div className="password-wrap">
+              <input
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                type={show ? "text" : "password"}
+                placeholder="Enter password"
+              />
+              <button type="button" onClick={() => setShow(!show)}>
+                {show ? <EyeOff size={18} /> : <Eye size={18} />}
+              </button>
+            </div>
+          </label>
+          <div className="form-between">
+            <label className="check">
+              <input type="checkbox" name="remember" /> Remember me
+            </label>
+            <Link to="/forgot-password">Forgot password?</Link>
+          </div>
+          {error && (
+            <div role="alert" className="error">
+              {error}
+            </div>
+          )}
+          <button disabled={busy} className="primary-btn">
+            Sign in <ArrowRight size={17} />
+          </button>
+        </form>
+      </div>
+      <div className="auth-side">
+        <div className="side-content">
+          <div className="side-kicker">SMARTER ENERGY. CLEARER INSIGHTS.</div>
+          <h2>Every meter tells a story. Make it count.</h2>
+          <p>
+            One connected view for customers, zone teams and enterprise
+            operations.
+          </p>
+          <div className="energy-graphic">
+            <div className="energy-circle">⚡</div>
+            <div className="energy-line" />
+          </div>
+          <div className="side-stats">
+            <div>
+              <b>4</b>
+              <span>Zones</span>
+            </div>
+            <div>
+              <b>48+</b>
+              <span>Customers</span>
+            </div>
+            <div>
+              <b>360°</b>
+              <span>Visibility</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 }

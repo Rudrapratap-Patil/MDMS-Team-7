@@ -1,3 +1,28 @@
+import { Profile as ProfileForm } from "../features/workspace/Account";
 import { useState } from "react";
 import { PageHeader } from "../components/UI";
-export default function Profile(){const [tab,setTab]=useState("Profile");return <><PageHeader title="Profile & Settings" subtitle="Manage your account preferences."/><div className="panel"><div className="tabs">{["Profile","Security","Notifications"].map(t=><button className={tab===t?"selected":""} onClick={()=>setTab(t)} key={t}>{t}</button>)}</div>{tab==="Profile"?<div className="settings-form"><label>Full name<input defaultValue="Rahul Kumar"/></label><label>Email<input defaultValue="rahul@gmail.com"/></label><label>Phone<input defaultValue="9876543215"/></label></div>:tab==="Security"?<div className="settings-form"><label>Current password<input type="password"/></label><label>New password<input type="password"/></label><label>Confirm password<input type="password"/></label></div>:<div className="settings-form"><label className="check"><input type="checkbox" defaultChecked/> Email notifications</label><label className="check"><input type="checkbox" defaultChecked/> SMS notifications</label></div>}<p className="footnote">Phase 1 forms validate locally; changes are not saved.</p></div></>}
+export default function Profile() {
+  const [tab, setTab] = useState("Profile");
+  return (
+    <>
+      <PageHeader
+        title="Profile & Settings"
+        subtitle="Manage your account preferences."
+      />
+      <div className="panel">
+        <div className="tabs">
+          {["Profile", "Security", "Notifications"].map((t) => (
+            <button
+              className={tab === t ? "selected" : ""}
+              onClick={() => setTab(t)}
+              key={t}
+            >
+              {t}
+            </button>
+          ))}
+        </div>
+        <ProfileForm tab={tab} />
+      </div>
+    </>
+  );
+}
