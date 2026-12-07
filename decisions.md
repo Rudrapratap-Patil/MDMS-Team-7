@@ -28,3 +28,7 @@ Dashboard and theme changes remain under `src/pages` and `src/components`. Share
 
 ### Dark theme for shared panels and controls
 Record tables and popovers now use the same surface color as dashboard cards. Previously the panel used a missing color variable, so its background fell back to white while its text switched to the dark theme. Setting color-scheme on the dark document also lets the browser draw search fields, selects, buttons and checkboxes in dark colors. Both changes use the existing theme toggle and require no extra JavaScript, network requests or per-row work.
+
+### Login contrast in dark mode
+
+The sign-in page had a fixed white background while its heading inherited the dark theme’s pale text. The authentication layout now uses the existing dark palette for its background, text and fields. The rules apply when the theme changes, so there is no extra JavaScript or network request.
