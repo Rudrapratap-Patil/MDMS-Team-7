@@ -32,3 +32,9 @@ Record tables and popovers now use the same surface color as dashboard cards. Pr
 ### Login contrast in dark mode
 
 The sign-in page had a fixed white background while its heading inherited the dark theme’s pale text. The authentication layout now uses the existing dark palette for its background, text and fields. The rules apply when the theme changes, so there is no extra JavaScript or network request.
+
+### Registration email verification
+
+Creating a customer or zone administrator saves the account and its verification message together. New accounts can sign in after acceptance. Existing demo accounts keep their previous sign-in behavior. A random link expires after 24 hours and can record one decision. Opening the email link displays a confirmation page so mail scanners cannot accept or reject an account by opening a URL.
+
+The local training mailbox keeps a copy and displays delivery status. Configure MDMS_SMTP_URL, MDMS_MAIL_FROM and MDMS_APP_URL in the API process environment for external mail. Use a reachable frontend URL for recipients on another computer. Each registration makes one SMTP submission when configured. A relay failure leaves the local message available. The mailbox contains temporary credentials and decision links, so keep it limited to the local training environment.

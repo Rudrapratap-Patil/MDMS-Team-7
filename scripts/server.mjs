@@ -3,6 +3,8 @@ import jsonServer from "json-server";
 import { randomBytes, createHash } from "node:crypto";
 import { hashPassword, matchesPassword } from "./passwords.mjs";
 
+import { deliverVerification } from "./verification-mail.mjs";
+
 const app = jsonServer.create();
 const db = jsonServer.router(openDatabase()).db;
 const sessions = new Map();
@@ -39,14 +41,16 @@ function fail(message, status = 400) {
   throw Object.assign(new Error(message), { status });
 }
 function mail(to, subject, body, link) {
-  rows("mails").push({
+  const message = {
     id: nextId("mails"),
     to,
     subject,
     body,
     link,
     time: now(),
-  });
+  };
+  rows("mails").push(message);
+  return message;
 }
 function audit(actor, action, user) {
   rows("auditLogs").push({
@@ -68,6 +72,7 @@ app.post("/auth/login", (req, res) => {
   if (!matchesPassword(req.body.password, user.passwordHash))
     fail("Incorrect password.", 401);
   if (user.status !== "Active") fail("This account is deactivated.", 403);
+  if (user.verification && user.verification !== "accepted") fail("Email verification is " + user.verification + ".", 403);
   const token = random();
   sessions.set(token, user.id);
   res.json({ token, user: publicUser(user) });
@@ -120,6 +125,25 @@ function invalidate(userId) {
     if (record.userId === userId) record.used = true;
   for (const [key, id] of sessions) if (id === userId) sessions.delete(key);
 }
+// Opening a link never decides the request. Only the explicit button submits it.
+app.post("/auth/verify-email", (req, res) => {
+  const { token, choice } = req.body;
+  if (!["accept", "reject"].includes(choice)) fail("Choose Accept or Reject.");
+  const message = rows("mails").find((m) => m.decision && m.link === "/verify-email/" + token);
+  const user = message && byId("users", message.userId);
+  if (!user || user.email !== message.to || message.expiresAt <= Date.now()) fail("This verification link is invalid or expired.");
+  if (message.decision !== "pending") fail("This request was already " + message.decision + ".", 409);
+  message.decision = user.verification = choice === "accept" ? "accepted" : "rejected";
+  db.write();
+  res.json({ decision: message.decision });
+});
+
+async function sendRegistrationMail(user) {
+  const message = rows("mails").find((m) => m.userId === user.id && m.decision === "pending");
+  message.delivery = await deliverVerification(message);
+  db.write();
+}
+
 // The brief permits this local training mailbox for demonstrating delivery.
 app.get("/dev/mailbox", (_, res) => res.json(rows("mails").slice().reverse()));
 app.use((req, res, next) => {
@@ -282,16 +306,15 @@ function account(actor, role, zoneId, name, email) {
     smsNotifications: false,
   };
   rows("users").push(user);
-  mail(
-    email,
-    "Your MDMS account",
-    "Sign in with " + email + " and temporary password " + password,
-    "/login",
-  );
+  user.verification = "pending";
+  const message = mail(email, "Confirm your MDMS email",
+    "An MDMS account was created for this address. Accept to enable sign-in or reject if this account is unexpected. Temporary password: " + password,
+    "/verify-email/" + random());
+  Object.assign(message, { userId: user.id, decision: "pending", expiresAt: Date.now() + 86400000, delivery: "Queued" });
   audit(actor, "CREATE", user);
   return user;
 }
-app.post("/users", (req, res) => {
+app.post("/users", (req, res, next) => {
   if (area(req.actor) !== "zone")
     fail("Only zone admins can add customers.", 403);
   const user = account(
@@ -303,9 +326,9 @@ app.post("/users", (req, res) => {
   );
   user.phone = String(req.body.phone ?? "");
   db.write();
-  res.status(201).json(publicUser(user));
+  sendRegistrationMail(user).then(() => res.status(201).json(publicUser(user))).catch(next);
 });
-app.post("/zones", (req, res) => {
+app.post("/zones", (req, res, next) => {
   if (area(req.actor) !== "enterprise")
     fail("Enterprise access required.", 403);
   const { name, city, adminName, adminEmail, latitude, longitude } = req.body;
@@ -336,7 +359,7 @@ app.post("/zones", (req, res) => {
     inactiveDuration: 24,
   });
   db.write();
-  res.status(201).json(zone);
+  sendRegistrationMail(admin).then(() => res.status(201).json(zone)).catch(next);
 });
 function validLocation(lat, lng) {
   return (

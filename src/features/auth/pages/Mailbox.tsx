@@ -8,6 +8,8 @@ interface Mail {
   body: string;
   link: string;
   time: string;
+  decision?: string;
+  delivery?: string;
 }
 export default function Mailbox() {
   const [mail, setMail] = useState<Mail[]>([]);
@@ -28,7 +30,13 @@ export default function Mailbox() {
             {item.to} · {item.time}
           </p>
           <p>{item.body}</p>
-          <Link to={item.link}>Open link</Link>
+          {item.decision ? <>
+            <p>{item.delivery} ? Verification {item.decision}</p>
+            {item.decision === "pending" && <div>
+              <Link className="primary-btn" to={item.link + "?choice=accept"}>Accept</Link>
+              <Link className="secondary-btn" to={item.link + "?choice=reject"}>Reject</Link>
+            </div>}
+          </> : <Link to={item.link}>Open link</Link>}
         </article>
       ))}
     </>

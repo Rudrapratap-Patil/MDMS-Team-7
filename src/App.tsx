@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import SessionLayout from "./features/auth/SessionLayout";
+import VerifyEmail from "./features/auth/pages/VerifyEmail";
 import Mailbox from "./features/auth/pages/Mailbox";
 import Records from "./features/workspace/Records";
 import Analytics from "./features/workspace/Analytics";
@@ -25,6 +26,7 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Navigate to="/login" replace />} />
         <Route path="/login" element={<Login />} />
+        <Route path="/verify-email/:token" element={<VerifyEmail />} />
         <Route path="/forgot-password" element={<Forgot />} />
         <Route path="/reset-password/:token" element={<Reset />} />
         <Route

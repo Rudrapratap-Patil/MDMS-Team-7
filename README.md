@@ -86,3 +86,13 @@ Run `npm ci` and `npm run dev:all`, then open the Vite URL. The team fixture in 
 Seeded accounts use the training password `Training2026`. New accounts receive an individually generated password. The local training mailbox at `/dev/mailbox` implements the brief's email-preview option and contains demo credentials and single-use reset links. Use fictional data on your local machine. Restarting the API ends existing sessions.
 
 The Enterprise map needs a Google Maps JavaScript API browser key. Copy `.env.example` to `.env`, set `VITE_GOOGLE_MAPS_KEY`, restrict it to your demo origin and restart Vite. Run `npm run build` and `npm run lint` to check changes.
+
+### Send registration mail
+
+For SMTP delivery, set these environment variables in the terminal that starts the API. Supply the credentials privately on the machine running the server.
+
+- `MDMS_SMTP_URL` — SMTP connection URL supplied by your mail provider.
+- `MDMS_MAIL_FROM` — sender address authorized by your provider.
+- `MDMS_APP_URL` — frontend origin reachable by the recipient (defaults to http://127.0.0.1:5173).
+
+Open **User Management** as a zone admin and add a customer. The confirmation appears in `/dev/mailbox` and is also submitted to SMTP when configured. Open Accept or Reject, then confirm the decision. The mailbox contains working credentials and links and is intended for local training.
