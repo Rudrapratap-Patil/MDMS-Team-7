@@ -25,3 +25,6 @@ Shared tables pass search terms, filters, sort and page to the API and receive t
 ## Where each teammate can work
 
 Dashboard and theme changes remain under `src/pages` and `src/components`. Shared management screens and exports are under `src/features/workspace`. Account and visibility rules are in `scripts/server.mjs`. Database initialization is in `scripts/upgrade-data.mjs`. Changing a frontend guard alone does not grant access to records.
+
+### Dark theme for shared panels and controls
+Record tables and popovers now use the same surface color as dashboard cards. Previously the panel used a missing color variable, so its background fell back to white while its text switched to the dark theme. Setting color-scheme on the dark document also lets the browser draw search fields, selects, buttons and checkboxes in dark colors. Both changes use the existing theme toggle and require no extra JavaScript, network requests or per-row work.
