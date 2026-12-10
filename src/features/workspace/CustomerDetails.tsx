@@ -1,34 +1,68 @@
-import { useContext } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router-dom";
-import { AuthContext } from "../auth/session";
-import { useRows } from "./data";
+import { message } from "../auth/session";
+import API from "../../services/http";
+
+interface CustomerDetailsResponse {
+  id: number;
+  name: string;
+  email: string;
+  phone: string;
+  status?: string;
+  isActive: boolean;
+  meters: { id: number; number: string; isActive: boolean }[];
+}
+
 export default function CustomerDetails() {
-  const { id } = useParams(),
-    user = useContext(AuthContext)!;
-  const customer = useRows(
-    "/users",
-    "role=customer&id=" + id + "&zoneId=" + user.zoneId,
+  const { id } = useParams();
+  const [customer, setCustomer] = useState<CustomerDetailsResponse | null>(
+    null,
   );
-  const meters = useRows("/meters", "ownerId=" + id + "&zoneId=" + user.zoneId);
-  const row = customer.rows[0];
-  if (!row)
-    return (
-      <p>
-        {customer.error ||
-          (customer.key ? "Customer not found." : "Loading customer…")}
-      </p>
-    );
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    setError("");
+    setCustomer(null);
+    setLoading(true);
+    if (!id) {
+      setError("Customer ID is missing.");
+      setLoading(false);
+      return;
+    }
+    const controller = new AbortController();
+    setLoading(true);
+    API.get<CustomerDetailsResponse>(`/customers/${id}`, {
+      signal: controller.signal,
+    })
+      .then(({ data }) => setCustomer(data))
+      .catch((cause) => {
+        if (!controller.signal.aborted) setError(message(cause));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [id]);
+
+  if (loading) return <p>Loading customer…</p>;
+  if (error || !customer)
+    return <p role="alert">{error || "Customer not found."}</p>;
+
   return (
     <section className="md-panel">
-      <h1>{row.name}</h1>
+      <h1>{customer.name}</h1>
       <p>
-        {row.email} · {row.phone} · {row.status}
+        {customer.email} · {customer.phone} ·{" "}
+        {customer.isActive ? "Active" : "Deactivated"}
       </p>
       <h2>Assigned meters</h2>
       <ul>
-        {meters.rows.map((meter) => (
+        {customer.meters.map((meter) => (
           <li key={meter.id}>
-            <Link to={"/zone/meters/" + meter.id}>{meter.meterNumber}</Link>
+            <Link to={"/zone/meters/" + meter.id}>
+              {meter.number} · {meter.isActive ? "Active" : "Deactivated"}
+            </Link>
           </li>
         ))}
       </ul>

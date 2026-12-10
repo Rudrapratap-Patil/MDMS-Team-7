@@ -1,4 +1,4 @@
-import { useContext, useEffect, useState } from "react";
+import { lazy, Suspense, useContext, useEffect, useState } from "react";
 import {
   Activity,
   CreditCard,
@@ -21,108 +21,136 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { AuthContext } from "../features/auth/session";
-import { useRows } from "../features/workspace/data";
-import {
-  periodBounds,
-  groupUsage,
-  type Period,
-} from "../features/workspace/usage";
-import ZoneMap from "../features/workspace/ZoneMap";
-import { api } from "../services/api";
-import type { Alert, Bill, Meter, User, Zone } from "../types";
+import { Link } from "react-router-dom";
+import { AuthContext, message } from "../features/auth/session";
+import API from "../services/http";
 import { PageHeader, StatCard } from "../components/UI";
-export default function Dashboard({
-  role,
-}: {
-  role: "user" | "zone" | "enterprise";
-}) {
-  const [data, setData] = useState<{
-    zones: Zone[];
-    users: User[];
-    meters: Meter[];
-    bills: Bill[];
-    alerts: Alert[];
-  }>({ zones: [], users: [], meters: [], bills: [], alerts: [] });
-  const [period, setPeriod] = useState<Period>("Week"),
-    [error, setError] = useState("");
-  useEffect(() => {
-    Promise.all([
-      api.zones(),
-      api.users(),
-      api.meters(),
-      api.bills(),
-      api.alerts(),
-    ])
-      .then(([zones, users, meters, bills, alerts]) =>
-        setData({ zones, users, meters, bills, alerts }),
-      )
-      .catch(() =>
-        setError("Could not load data. Start JSON Server on port 3000."),
-      );
-  }, []);
+
+type DashboardRole = "user" | "zone" | "enterprise";
+type DashboardPoint = { label: string; consumptionKwh: number };
+type DashboardAlert = {
+  id: number;
+  zoneId?: number;
+  zoneName?: string;
+  message: string;
+  timestamp: string;
+  severity?: string;
+  meterId?: number;
+};
+type DashboardData = {
+  zoneName?: string;
+  currentMonthConsumptionKwh?: number;
+  currentBill?: { amount: number; dueDate: string; status: string } | null;
+  outstandingBalance?: number;
+  lastPayment?: { amount: number; paidOn: string | null } | null;
+  activeMeters?: number;
+  pendingAlerts?: number;
+  monthToDateAverageDailyMeterKwh?: number;
+  priorMonthAverageDailyMeterKwh?: number;
+  totalZones?: number;
+  totalMeters?: number;
+  criticalAlerts?: number;
+  activeUsers?: number;
+  consumptionByZone?: {
+    zoneId: number;
+    zoneName: string;
+    averageDailyMeterKwh: number | null;
+  }[];
+  consumption?: { points: DashboardPoint[] };
+  recentAlerts?: DashboardAlert[];
+  recentCriticalAlerts?: DashboardAlert[];
+  recentNotifications?: {
+    id: number;
+    type: string;
+    message: string;
+    timestamp: string;
+    isRead: boolean;
+  }[];
+};
+
+const endpoint: Record<DashboardRole, string> = {
+  user: "/dashboard/end-user",
+  zone: "/dashboard/zone",
+  enterprise: "/dashboard/enterprise",
+};
+const currencyFormat = new Intl.NumberFormat("en-IN", {
+  style: "currency",
+  currency: "INR",
+});
+const ZoneMap = lazy(() => import("../features/workspace/ZoneMap"));
+
+export default function Dashboard({ role }: { role: DashboardRole }) {
+  const [data, setData] = useState<DashboardData | null>(null);
+  const [period, setPeriod] = useState("week");
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
   const account = useContext(AuthContext)!;
-  const zone = data.zones.find((z) => z.id === account.zoneId),
-    myMeters = data.meters,
-    myBills = data.bills
-      .filter((b) => b.userId === account.id)
-      .sort((a, b) => b.dueDate.localeCompare(a.dueDate));
-  const critical = data.alerts.filter((a) => a.severity === "Critical");
-  const today = new Date().toISOString().slice(0, 10),
-    { start, end } = periodBounds(today, period);
-  const previousDate = new Date(+start - 1).toISOString().slice(0, 10);
-  const previous = periodBounds(previousDate, period);
-  const readings = useRows(
-    "/readings",
-    new URLSearchParams({
-      timestamp_gte: previous.start.toISOString(),
-      timestamp_lte: new Date(+end - 1).toISOString(),
-    }).toString(),
-  );
-  const samples = readings.rows.map((r) => ({
-    timestamp: r.timestamp,
-    consumption: r.consumption,
-  }));
-  const previousPoints = groupUsage(samples, previousDate, period);
-  const graph = groupUsage(samples, today, period).map((v, i) => ({
-    label: v.date,
-    current: v.consumption,
-    previous: previousPoints[i].consumption,
-  }));
-  const totals = new Map<string, number>();
-  for (const r of readings.rows) {
-    if (String(r.timestamp) >= start.toISOString()) {
-      const id = String(r.zoneId);
-      totals.set(id, (totals.get(id) || 0) + Number(r.consumption));
-    }
-  }
-  const kwh = graph.reduce((sum, p) => sum + p.current, 0);
-  const unpaid = myBills.filter((b) => b.status !== "Paid");
-  const latestPaid = myBills.find((b) => b.status === "Paid");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setError("");
+    setData(null);
+    setLoading(true);
+    API.get<DashboardData>(endpoint[role], {
+      params: { period },
+      signal: controller.signal,
+    })
+      .then(({ data: result }) => setData(result))
+      .catch((cause) => {
+        if (!controller.signal.aborted) setError(message(cause));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [role, period]);
+
   const heading =
     role === "user"
       ? "Your energy at a glance"
       : role === "zone"
         ? "Zone operations overview"
         : "Enterprise overview";
+  const series = data?.consumption?.points ?? [];
+  const alerts: DashboardAlert[] =
+    role === "enterprise"
+      ? (data?.recentCriticalAlerts ?? []).map((alert) => ({
+          ...alert,
+          severity: "Critical",
+        }))
+      : role === "zone"
+        ? (data?.recentAlerts ?? [])
+        : (data?.recentNotifications ?? []).map((notification) => ({
+            id: notification.id,
+            message: notification.message,
+            timestamp: notification.timestamp,
+            severity: "Info",
+            zoneName: undefined,
+            meterId: undefined,
+          }));
+
   return (
     <>
       <PageHeader
         title={heading}
-        subtitle="Here’s what’s happening across your energy network today."
+        subtitle="Live, role-scoped data from the MDMS API."
       >
-        <span className="sync-label">● Live demo data · JSON Server</span>
+        <span className="sync-label">● Connected to MDMS API</span>
       </PageHeader>
-      {error && <div className="error-banner">{error}</div>}
+      {error && <div role="alert" className="error-banner">{error}</div>}
+      {loading ? (
+        <div className="loading panel" role="status">
+          Loading dashboard data…
+        </div>
+      ) : data ? (
+        <>
       {role === "user" ? (
         <>
           <div className="welcome-banner">
             <div>
               <span className="eyebrow">WELCOME, {account.name}</span>
               <h2>Take control of your energy.</h2>
-              <p>
-                {zone?.name} · {myMeters.map((m) => m.id).join(", ")}
-              </p>
+              <p>{data?.zoneName ?? "Your assigned zone"}</p>
             </div>
             <div className="welcome-mark">
               <Zap size={36} />
@@ -130,27 +158,27 @@ export default function Dashboard({
           </div>
           <div className="stats-grid">
             <StatCard
-              label="Current consumption"
-              value={kwh.toFixed(1) + " kWh"}
+              label="Current month consumption"
+              value={`${Number(data?.currentMonthConsumptionKwh ?? 0).toFixed(1)} kWh`}
               hint={period}
               icon={<Gauge />}
             />
             <StatCard
               label="Latest bill"
-              value={`₹${myBills[0]?.amount ?? 0}`}
-              hint={myBills[0]?.dueDate}
+              value={currencyFormat.format(data.currentBill?.amount ?? 0)}
+              hint={data?.currentBill?.dueDate}
               icon={<CreditCard />}
             />
             <StatCard
               label="Outstanding balance"
-              value={"₹" + unpaid.reduce((sum, b) => sum + b.amount, 0)}
-              hint={unpaid.length + " unpaid bills"}
+              value={currencyFormat.format(data.outstandingBalance ?? 0)}
+              hint="Unpaid bills"
               icon={<Activity />}
             />
             <StatCard
               label="Last payment"
-              value={latestPaid ? "₹" + latestPaid.amount : "—"}
-              hint="Latest paid bill"
+              value={data.lastPayment ? currencyFormat.format(data.lastPayment.amount) : "—"}
+              hint={data?.lastPayment?.paidOn ?? "No recent payment"}
               icon={<Zap />}
             />
           </div>
@@ -161,26 +189,19 @@ export default function Dashboard({
             ? [
                 {
                   label: "Active meters",
-                  value: myMeters.filter((m) => m.status === "Active").length,
-                  hint: zone?.name || "Zone",
+                  value: data?.activeMeters ?? 0,
+                  hint: data?.zoneName ?? "Assigned zone",
                   icon: <Gauge />,
                 },
                 {
-                  label: "Average usage",
-                  value:
-                    (
-                      kwh /
-                      Math.max(
-                        1,
-                        data.users.filter((u) => u.role === "customer").length,
-                      )
-                    ).toFixed(1) + " kWh",
-                  hint: "Per customer · " + period,
+                  label: "Average daily usage",
+                  value: `${Number(data?.monthToDateAverageDailyMeterKwh ?? 0).toFixed(1)} kWh`,
+                  hint: "Month to date",
                   icon: <Activity />,
                 },
                 {
                   label: "Pending alerts",
-                  value: data.alerts.filter((a) => a.status === "Open").length,
+                  value: data?.pendingAlerts ?? 0,
                   hint: "Needs attention",
                   icon: <AlertTriangle />,
                 },
@@ -188,25 +209,25 @@ export default function Dashboard({
             : [
                 {
                   label: "Total zones",
-                  value: data.zones.length,
+                  value: data?.totalZones ?? 0,
                   hint: "Across the network",
                   icon: <MapPin />,
                 },
                 {
                   label: "Total meters",
-                  value: data.meters.length,
+                  value: data?.totalMeters ?? 0,
                   hint: "Registered devices",
                   icon: <Gauge />,
                 },
                 {
                   label: "Critical alerts",
-                  value: critical.length,
+                  value: data?.criticalAlerts ?? 0,
                   hint: "Across all zones",
                   icon: <AlertTriangle />,
                 },
               ]
-          ).map((x) => (
-            <StatCard key={x.label} {...x} />
+          ).map((card) => (
+            <StatCard key={card.label} {...card} />
           ))}
         </div>
       )}
@@ -216,39 +237,39 @@ export default function Dashboard({
             <div>
               <h3>
                 {role === "enterprise"
-                  ? "Consumption by zone"
+                  ? "Average daily consumption by zone"
                   : "Consumption overview"}
               </h3>
-              <p>Compare energy usage over time</p>
+              <p>Data scoped and aggregated by the backend</p>
             </div>
             <div className="segmented">
-              {["Day", "Week", "Month", "Year"].map((x) => (
+              {["day", "week", "month", "year"].map((value) => (
                 <button
-                  className={period === x ? "selected" : ""}
-                  onClick={() => setPeriod(x as Period)}
-                  key={x}
+                  className={period === value ? "selected" : ""}
+                  onClick={() => setPeriod(value)}
+                  key={value}
                 >
-                  {x}
+                  {value[0].toUpperCase() + value.slice(1)}
                 </button>
               ))}
             </div>
           </div>
           <ResponsiveContainer width="100%" height={290}>
             {role === "enterprise" ? (
-              <BarChart
-                data={data.zones.map((z) => ({
-                  name: z.name,
-                  usage: Number((totals.get(z.id) || 0).toFixed(2)),
-                }))}
-              >
+              <BarChart data={data?.consumptionByZone ?? []}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="name" />
+                <XAxis dataKey="zoneName" />
                 <YAxis />
                 <Tooltip />
-                <Bar dataKey="usage" fill="#5965e8" radius={[6, 6, 0, 0]} />
+                <Bar
+                  dataKey="averageDailyMeterKwh"
+                  name="Average daily kWh"
+                  fill="#5965e8"
+                  radius={[6, 6, 0, 0]}
+                />
               </BarChart>
             ) : (
-              <LineChart data={graph}>
+              <LineChart data={series}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} />
                 <XAxis dataKey="label" />
                 <YAxis />
@@ -256,17 +277,10 @@ export default function Dashboard({
                 <Legend />
                 <Line
                   type="monotone"
-                  dataKey="current"
-                  name="Current"
+                  dataKey="consumptionKwh"
+                  name="Consumption (kWh)"
                   stroke="#5965e8"
                   strokeWidth={3}
-                />
-                <Line
-                  type="monotone"
-                  dataKey="previous"
-                  name="Previous"
-                  stroke="#16a68a"
-                  strokeWidth={2}
                 />
               </LineChart>
             )}
@@ -297,49 +311,59 @@ export default function Dashboard({
                   ["Audit activity", "/enterprise/audit-logs"],
                 ]
           ).map(([label, path]) => (
-            <a className="quick-link" href={path} key={path}>
+            <Link className="quick-link" to={path} key={path}>
               {label}
               <ArrowUpRight size={17} />
-            </a>
+            </Link>
           ))}
           <button className="secondary-btn" onClick={() => window.print()}>
-            <Download size={16} /> Export / Print view
+            <Download size={16} /> Print view
           </button>
         </section>
       </div>
-      {role === "enterprise" && <ZoneMap />}
+      {role === "enterprise" && (
+        <Suspense
+          fallback={
+            <div className="loading panel" role="status">
+              Loading zone map…
+            </div>
+          }
+        >
+          <ZoneMap />
+        </Suspense>
+      )}
       <section className="panel">
         <div className="panel-head">
           <div>
-            <h3>
-              {role === "enterprise"
-                ? "Recent critical alerts"
-                : "Recent activity & alerts"}
-            </h3>
-            <p>Latest updates from your network</p>
+            <h3>{role === "enterprise" ? "Recent critical alerts" : "Recent activity & alerts"}</h3>
+            <p>Latest updates returned by the MDMS API</p>
           </div>
         </div>
         <div className="alert-list">
-          {(role === "enterprise" ? critical : data.alerts)
-            .slice(0, 5)
-            .map((a) => (
-              <div className="alert-row" key={a.id}>
-                <span className="alert-symbol">
-                  <AlertTriangle size={17} />
-                </span>
-                <div>
-                  <b>{a.title}</b>
-                  <small>
-                    {a.meterId} · {a.createdAt.slice(0, 10)}
-                  </small>
-                </div>
-                <span className={`pill ${a.severity.toLowerCase()}`}>
-                  {a.severity}
-                </span>
+          {alerts.slice(0, 5).map((alert) => (
+            <div className="alert-row" key={alert.id}>
+              <span className="alert-symbol">
+                <AlertTriangle size={17} />
+              </span>
+              <div>
+                <b>{alert.message}</b>
+                <small>
+                  {alert.zoneName ?? (alert.meterId ? `Meter ${alert.meterId}` : "MDMS")} ·{" "}
+                  {alert.timestamp.slice(0, 10)}
+                </small>
               </div>
-            ))}
+              <span className={`pill ${(alert.severity ?? "info").toLowerCase()}`}>
+                {alert.severity ?? "Info"}
+              </span>
+            </div>
+          ))}
+          {data && !alerts.length && <p>No recent alerts.</p>}
         </div>
       </section>
+        </>
+      ) : error ? null : (
+        <p className="panel">No dashboard data is available.</p>
+      )}
     </>
   );
 }

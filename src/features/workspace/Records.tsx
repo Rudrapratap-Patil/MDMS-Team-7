@@ -2,7 +2,7 @@ import { useContext, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import API from "../../services/http";
 import { AuthContext, message } from "../auth/session";
-import { downloadCsv, downloadPdf, label, useRows, type Row } from "./data";
+import { label, useRows, type Row } from "./data";
 import { UsersByYear } from "./Analytics";
 import RecordForm from "./RecordForm";
 import ImportMeters from "./ImportMeters";
@@ -58,9 +58,26 @@ export default function Records({
   if (collection === "bills" && !query.has("_order"))
     query.set("_order", "desc");
   const result = useRows("/" + collection, query.toString(), version);
+  const displayRows =
+    collection === "alerts" &&
+    user.area === "user" &&
+    params.get("read") === "true"
+      ? result.rows.filter((row) => row.read === true)
+      : result.rows;
+  const visibleRows =
+    collection === "alerts" && user.area === "user"
+      ? displayRows.slice((page - 1) * 10, page * 10)
+      : displayRows;
+  const totalRows =
+    collection === "alerts" &&
+    user.area === "user" &&
+    params.get("read") === "true"
+      ? displayRows.length
+      : result.total;
   const canEdit =
     ["meters", "zones", "users"].includes(collection) && user.area !== "user";
   const zoneMeters = user.area === "zone" && collection === "meters";
+  const zoneCustomers = user.area === "zone" && collection === "users";
   const selectable =
     zoneMeters || (user.area === "zone" && collection === "users");
   function change(key: string, value: string) {
@@ -71,12 +88,12 @@ export default function Records({
     setSelected([]);
     setParams(next);
   }
-  function saved() {
+  function saved(notice = "Changes saved.") {
     if (params.has("add")) change("add", "");
     refresh((v) => v + 1);
     setForm(null);
     setSelected([]);
-    setNotice("Changes saved.");
+    setNotice(notice);
   }
   async function toggle(rows: Row[], bulk = false) {
     setBusy(true);
@@ -84,17 +101,28 @@ export default function Records({
       const deactivate = bulk || rows[0].status !== "Deactivated";
       let prompt = "Deactivate " + rows.length + " selected record(s)?";
       if (deactivate && collection === "zones") {
-        const count = await API.get("/meters", {
-          params: { zoneId: rows[0].id, _limit: 1 },
+        const count = await API.get<{ totalCount: number }>("/meters", {
+          params: { zoneId: rows[0].id, page: 1, pageSize: 1 },
         });
         prompt +=
-          " This zone contains " + count.headers["x-total-count"] + " meters.";
+          " This zone contains " + count.data.totalCount + " meters.";
       }
       if (deactivate && !window.confirm(prompt)) return;
-      for (const row of rows.filter((r) => !bulk || r.status !== "Deactivated"))
-        await API.patch("/" + collection + "/" + row.id, {
-          status: deactivate ? "Deactivated" : "Active",
+      if (bulk && collection === "meters" && deactivate) {
+        await API.post("/meters/bulk-deactivate", {
+          ids: rows.map((row) => Number(row.id)),
+          confirm: true,
         });
+      } else {
+        const endpoint =
+          collection === "users" && user.area === "zone"
+            ? "customers"
+            : collection;
+        for (const row of rows)
+          await API.patch(`/${endpoint}/${row.id}/status`, {
+            isActive: !deactivate,
+          });
+      }
       saved();
     } catch (e) {
       setNotice(message(e));
@@ -105,23 +133,44 @@ export default function Records({
   }
   async function exportRows(pdf: boolean) {
     try {
-      query.delete("_page");
-      query.delete("_limit");
-      const { data } = await API.get<Row[]>(
-        "/" + collection + "?" + query.toString(),
-      );
-      if (pdf)
-        await downloadPdf(
-          collection,
-          data.map((row) =>
-            fields.map((k) => String(row[k] ?? "")).join(" | "),
-          ),
-        );
-      else
-        await downloadCsv(
-          collection,
-          data.map((row) => Object.fromEntries(fields.map((k) => [k, row[k]]))),
-        );
+      const source = new URLSearchParams(query);
+      source.delete("_page");
+      source.delete("_limit");
+      const params = new URLSearchParams();
+      const search = source.get("q");
+      if (search) params.set("search", search);
+      const zoneId = source.get("zoneId");
+      if (zoneId) params.set("zoneId", zoneId);
+      const status = source.get("status");
+      if (status)
+        params.set("status", status === "Deactivated" ? "Inactive" : status);
+      const action = source.get("action");
+      if (action) params.set("actionFilter", action);
+      const from = source.get("from");
+      const to = source.get("to");
+      if (from) params.set("from", from);
+      if (to) params.set("to", to);
+      const endpoint =
+        collection === "meters"
+          ? "/exports/meters"
+          : collection === "auditLogs" && pdf
+            ? "/reports/audit-logs/pdf"
+            : collection === "auditLogs"
+              ? "/reports/audit-logs"
+              : "/exports/customers";
+      const { data } = await API.get<Blob>(endpoint, {
+        params,
+        responseType: "blob",
+      });
+      const url = URL.createObjectURL(data);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download =
+        collection === "auditLogs"
+          ? `audit-logs.${pdf ? "pdf" : "csv"}`
+          : `${zoneCustomers ? "customers" : collection}.csv`;
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (e) {
       setNotice(message(e));
     }
@@ -144,7 +193,7 @@ export default function Records({
         : collection === "bills"
           ? ["Paid", "Pending", "Overdue"]
           : collection === "auditLogs"
-            ? ["CREATE", "UPDATE", "ACTIVATE", "DEACTIVATE"]
+            ? ["Create", "Update", "Activate", "Deactivate"]
             : ["Active", "Deactivated"];
   return (
     <div className="md-stack">
@@ -169,7 +218,7 @@ export default function Records({
         {zoneMeters && (
           <button onClick={() => setImporting(!importing)}>Import CSV</button>
         )}
-        {(zoneMeters || collection === "auditLogs") && (
+        {(zoneMeters || zoneCustomers || collection === "auditLogs") && (
           <button onClick={() => exportRows(false)}>Export CSV</button>
         )}
         {collection === "auditLogs" && (
@@ -178,11 +227,11 @@ export default function Records({
         {selectable && (
           <button
             disabled={
-              !result.rows.some((row) => selected.includes(row.id)) || busy
+              !visibleRows.some((row) => selected.includes(row.id)) || busy
             }
             onClick={() =>
               toggle(
-                result.rows.filter((r) => selected.includes(r.id)),
+                visibleRows.filter((r) => selected.includes(r.id)),
                 true,
               )
             }
@@ -295,7 +344,7 @@ export default function Records({
             </tr>
           </thead>
           <tbody>
-            {result.rows.map((row) => (
+            {visibleRows.map((row) => (
               <tr key={row.id}>
                 {selectable && (
                   <td>
@@ -338,9 +387,9 @@ export default function Records({
                       <button
                         onClick={async () => {
                           try {
-                            await API.patch("/alerts/" + row.id, {
-                              read: true,
-                            });
+                            await API.patch(
+                              "/notifications/" + row.id + "/read",
+                            );
                             saved();
                           } catch (e) {
                             setNotice(message(e));
@@ -355,7 +404,7 @@ export default function Records({
             ))}
           </tbody>
         </table>
-        {result.key && !result.rows.length && <p>No matching records.</p>}
+        {result.key && !displayRows.length && <p>No matching records.</p>}
       </div>
       <div className="md-actions">
         <button
@@ -364,9 +413,9 @@ export default function Records({
         >
           Previous
         </button>{" "}
-        Page {page} of {Math.max(1, Math.ceil(result.total / 10))}{" "}
+        Page {page} of {Math.max(1, Math.ceil(totalRows / 10))}{" "}
         <button
-          disabled={page * 10 >= result.total}
+          disabled={page * 10 >= totalRows}
           onClick={() => change("_page", String(page + 1))}
         >
           Next

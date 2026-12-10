@@ -13,6 +13,7 @@ import { useTheme } from "../theme";
 import type { Role } from "../types";
 import { AuthContext, clearSession } from "../features/auth/session";
 import API from "../services/http";
+import { message } from "../features/auth/session";
 import { Bell as NotificationBell } from "../features/workspace/Account";
 const menus: Record<Role, { label: string; path: string }[]> = {
   user: [
@@ -138,11 +139,17 @@ export default function Layout() {
                   </button>
                   <button
                     onClick={async () => {
+                      let authError: string | undefined;
                       try {
                         await API.post("/auth/logout");
+                      } catch (error) {
+                        authError = message(error);
                       } finally {
                         clearSession();
-                        nav("/login", { replace: true });
+                        nav("/login", {
+                          replace: true,
+                          state: authError ? { authError } : null,
+                        });
                       }
                     }}
                   >

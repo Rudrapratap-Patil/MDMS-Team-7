@@ -1,109 +1,126 @@
 import { useState } from "react";
-
 import API from "../../services/http";
 import { message } from "../auth/session";
 
-type Entry = {
-  meterNumber: string;
-  ownerId: string;
-  address: string;
-  issue: string;
-};
+interface CsvImportResult {
+  preview: boolean;
+  totalRows: number;
+  validRows: number;
+  invalidRows: number;
+  imported: number;
+  confirmationRequired: boolean;
+  rows: {
+    row: number;
+    col1: string;
+    col2: string;
+    col3: string;
+    col4: string;
+    error: string | null;
+  }[];
+  errors: { row: number; error: string }[];
+  errorCsvBase64: string | null;
+}
+
 export default function ImportMeters({ done }: { done: () => void }) {
-  const [entries, setEntries] = useState<Entry[]>([]),
-    [error, setError] = useState(""),
-    [busy, setBusy] = useState(false);
-  async function preview(file: File) {
+  const [file, setFile] = useState<File | null>(null);
+  const [result, setResult] = useState<CsvImportResult | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function submit(confirm: boolean) {
+    if (!file) return;
     setBusy(true);
     setError("");
-    setEntries([]);
     try {
-      const Papa = await import("papaparse");
-      const result = Papa.default.parse<Entry>(await file.text(), {
-        header: true,
-        skipEmptyLines: "greedy",
-      });
-      if (result.errors.length)
-        throw new Error(
-          result.errors
-            .map((e) => "Row " + ((e.row ?? 0) + 2) + ": " + e.message)
-            .join("; "),
-        );
-      const { data } = await API.post<Entry[]>("/meters/import", {
-        entries: result.data,
-      });
-      setEntries(data);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : message(e));
+      const body = new FormData();
+      body.append("file", file);
+      const { data } = await API.post<CsvImportResult>(
+        `/imports/meters?confirm=${confirm}`,
+        body,
+      );
+      setResult(data);
+      if (confirm && data.imported > 0) done();
+    } catch (cause) {
+      setError(message(cause));
     } finally {
       setBusy(false);
     }
   }
-  async function save() {
-    setBusy(true);
-    setError("");
-    try {
-      const { data } = await API.post<Entry[]>("/meters/import", {
-        entries,
-        confirm: true,
-      });
-      if (data.some((row) => row.issue)) {
-        setEntries(data);
-        setError("Review the updated row validation.");
-        return;
-      }
-      done();
-    } catch (e) {
-      setError(message(e));
-    } finally {
-      setBusy(false);
-    }
+
+  function downloadErrors() {
+    if (!result?.errorCsvBase64) return;
+    const bytes = Uint8Array.from(
+      atob(result.errorCsvBase64),
+      (character) => character.charCodeAt(0),
+    );
+    const url = URL.createObjectURL(new Blob([bytes], { type: "text/csv" }));
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "meter-import-errors.csv";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+
   return (
     <section className="md-panel">
       <h2>Import meters</h2>
+      <p>
+        CSV columns: Number, OwnerEmail, Address, InstalledOn (yyyy-MM-dd),
+        TariffCategory.
+      </p>
       <label>
-        CSV columns: meterNumber, ownerId, address{" "}
+        Choose CSV file{" "}
         <input
           disabled={busy}
           type="file"
-          accept=".csv"
-          onChange={(e) => {
-            const file = e.target.files?.[0];
-            if (file) void preview(file);
+          accept=".csv,text/csv"
+          onChange={(event) => {
+            setFile(event.target.files?.[0] ?? null);
+            setResult(null);
+            setError("");
           }}
         />
       </label>
-      {entries.length > 0 && (
+      {file && (
+        <button disabled={busy} onClick={() => submit(false)}>
+          {busy ? "Validating…" : "Preview import"}
+        </button>
+      )}
+      {result && (
         <>
+          <p>
+            {result.validRows} valid · {result.invalidRows} invalid ·{" "}
+            {result.totalRows} total
+          </p>
           <table>
             <thead>
               <tr>
-                {["Row", "Meter number", "Owner", "Address", "Validation"].map(
-                  (h) => (
-                    <th key={h}>{h}</th>
-                  ),
+                {["Row", "Number", "Owner email", "Tariff", "Installed on", "Validation"].map(
+                  (heading) => <th key={heading}>{heading}</th>,
                 )}
               </tr>
             </thead>
             <tbody>
-              {entries.map((r, i) => (
-                <tr key={i}>
-                  <td>{i + 2}</td>
-                  <td>{r.meterNumber}</td>
-                  <td>{r.ownerId}</td>
-                  <td>{r.address}</td>
-                  <td>{r.issue || "Ready"}</td>
+              {result.rows.map((row) => (
+                <tr key={row.row}>
+                  <td>{row.row}</td>
+                  <td>{row.col1}</td>
+                  <td>{row.col2}</td>
+                  <td>{row.col3}</td>
+                  <td>{row.col4}</td>
+                  <td>{row.error || "Ready"}</td>
                 </tr>
               ))}
             </tbody>
           </table>
-          <button
-            disabled={busy || entries.some((r) => r.issue)}
-            onClick={save}
-          >
-            Confirm import
-          </button>
+          {result.errorCsvBase64 && (
+            <button onClick={downloadErrors}>Download validation errors</button>
+          )}
+          {result.confirmationRequired && result.invalidRows === 0 && (
+            <button disabled={busy} onClick={() => submit(true)}>
+              {busy ? "Importing…" : "Confirm import"}
+            </button>
+          )}
         </>
       )}
       {error && <p role="alert">{error}</p>}

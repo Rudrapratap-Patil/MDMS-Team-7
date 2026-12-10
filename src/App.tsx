@@ -1,22 +1,20 @@
 import { lazy, Suspense } from "react";
 import { Navigate, Route, Routes } from "react-router-dom";
 import SessionLayout from "./features/auth/SessionLayout";
-import VerifyEmail from "./features/auth/pages/VerifyEmail";
-import Mailbox from "./features/auth/pages/Mailbox";
-import Records from "./features/workspace/Records";
-import Analytics from "./features/workspace/Analytics";
-import CustomerDetails from "./features/workspace/CustomerDetails";
-import Reports from "./features/workspace/Reports";
-import Profile from "./pages/Profile";
 import { Settings } from "./features/workspace/Account";
 const Login = lazy(() => import("./pages/Login"));
 const Forgot = lazy(() => import("./pages/Forgot"));
 const Reset = lazy(() => import("./pages/Reset"));
 const Dashboard = lazy(() => import("./pages/Dashboard"));
-
 const DetailPage = lazy(() => import("./pages/DetailPage"));
-
 const Utility = lazy(() => import("./pages/Utility"));
+const Records = lazy(() => import("./features/workspace/Records"));
+const Analytics = lazy(() => import("./features/workspace/Analytics"));
+const CustomerDetails = lazy(
+  () => import("./features/workspace/CustomerDetails"),
+);
+const Reports = lazy(() => import("./features/workspace/Reports"));
+const Profile = lazy(() => import("./pages/Profile"));
 function Loading() {
   return <div className="loading">Loading MDMS…</div>;
 }
@@ -26,17 +24,8 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Navigate to="/login" replace />} />
         <Route path="/login" element={<Login />} />
-        <Route path="/verify-email/:token" element={<VerifyEmail />} />
         <Route path="/forgot-password" element={<Forgot />} />
-        <Route path="/reset-password/:token" element={<Reset />} />
-        <Route
-          path="/dev/mailbox"
-          element={
-            <div className="panel">
-              <Mailbox />
-            </div>
-          }
-        />
+        <Route path="/reset-password" element={<Reset />} />
         <Route
           path="/maintenance"
           element={

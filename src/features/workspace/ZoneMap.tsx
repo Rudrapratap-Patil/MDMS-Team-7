@@ -1,6 +1,20 @@
 import { useEffect, useRef, useState } from "react";
-import { useRows } from "./data";
+import API from "../../services/http";
+import { message } from "../auth/session";
+
 type Point = { lat: number; lng: number };
+interface ZoneSummary {
+  id: number;
+  name: string;
+  location: string;
+  isActive: boolean;
+  latitude: number | null;
+  longitude: number | null;
+  customers: number;
+  activeMeters: number;
+  monthlyConsumption: number;
+  criticalAlerts: number;
+}
 interface Maps {
   Map: new (
     node: HTMLElement,
@@ -19,6 +33,7 @@ declare global {
     google?: { maps: Maps };
   }
 }
+
 let loading: Promise<Maps> | undefined;
 function loadMap(key: string) {
   loading ??= new Promise<Maps>((resolve, reject) => {
@@ -37,81 +52,97 @@ function loadMap(key: string) {
   });
   return loading;
 }
+
 export default function ZoneMap() {
-  const zones = useRows("/zones"),
-    users = useRows("/users"),
-    alerts = useRows("/alerts", "severity=Critical");
-  const month = new Date().toISOString().slice(0, 7);
-  const readings = useRows(
-    "/readings",
-    "timestamp_gte=" +
-      month +
-      "-01&timestamp_lte=" +
-      month +
-      "-31T23:59:59.999Z",
-  );
-  const ref = useRef<HTMLDivElement>(null),
-    [error, setError] = useState("");
+  const [zones, setZones] = useState<ZoneSummary[]>([]);
+  const [error, setError] = useState("");
+  const ref = useRef<HTMLDivElement>(null);
   const key = import.meta.env.VITE_GOOGLE_MAPS_KEY;
+
   useEffect(() => {
-    if (!key || !zones.key || !users.key || !alerts.key || !readings.key)
-      return;
+    const controller = new AbortController();
+    API.get<ZoneSummary[]>("/map/zones", { signal: controller.signal })
+      .then(({ data }) => setZones(data))
+      .catch((cause) => {
+        if (!controller.signal.aborted) setError(message(cause));
+      });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!key || !ref.current || !zones.length) return;
     let cancelled = false;
     loadMap(key)
       .then((maps) => {
         if (cancelled || !ref.current) return;
         const map = new maps.Map(ref.current, {
-          center: { lat: 13.12, lng: 74.85 },
-          zoom: 9,
+          center: { lat: 28.6139, lng: 77.209 },
+          zoom: 10,
         });
         const info = new maps.InfoWindow();
-        for (const zone of zones.rows) {
+        for (const zone of zones) {
+          if (zone.latitude === null || zone.longitude === null) continue;
           const marker = new maps.Marker({
             map,
-            position: {
-              lat: Number(zone.latitude),
-              lng: Number(zone.longitude),
-            },
-            title: String(zone.city),
+            position: { lat: zone.latitude, lng: zone.longitude },
+            title: zone.name,
           });
           marker.addListener("click", () => {
             const content = document.createElement("div");
-            const usage = readings.rows
-              .filter((r) => r.zoneId === zone.id)
-              .reduce((sum, r) => sum + Number(r.consumption), 0);
             content.textContent =
-              zone.city +
-              " · " +
-              users.rows.filter((u) => u.zoneId === zone.id).length +
-              " users · " +
-              usage.toFixed(1) +
-              " kWh this month · " +
-              alerts.rows.filter((a) => a.zoneId === zone.id).length +
-              " critical alerts";
+              `${zone.name} · ${zone.customers} customers · ` +
+              `${zone.activeMeters} active meters · ` +
+              `${zone.monthlyConsumption.toFixed(1)} kWh this month · ` +
+              `${zone.criticalAlerts} critical alerts`;
             info.setContent(content);
             info.open(map, marker);
           });
         }
       })
-      .catch((e) => {
-        if (!cancelled) setError(e.message);
+      .catch((cause) => {
+        if (!cancelled) setError(message(cause));
       });
     return () => {
       cancelled = true;
     };
-  }, [key, zones, users, alerts, readings]);
+  }, [key, zones]);
+
   return (
     <section className="md-panel">
       <h2>Zone map</h2>
-      {(zones.error || users.error || alerts.error || readings.error) && (
-        <p role="alert">Could not load zone statistics.</p>
-      )}
+      {error && <p role="alert">{error}</p>}
       {!key ? (
         <p>Set VITE_GOOGLE_MAPS_KEY in .env to display the map.</p>
       ) : (
         <div ref={ref} style={{ height: 360 }} />
       )}
-      {error && <p role="alert">{error}</p>}
+      {!zones.length && !error && <p>Loading zone summaries…</p>}
+      {zones.length > 0 && (
+        <div className="md-panel">
+          <table>
+            <thead>
+              <tr>
+                <th>Zone</th>
+                <th>Customers</th>
+                <th>Active meters</th>
+                <th>Monthly kWh</th>
+                <th>Critical alerts</th>
+              </tr>
+            </thead>
+            <tbody>
+              {zones.map((zone) => (
+                <tr key={zone.id}>
+                  <td>{zone.name}</td>
+                  <td>{zone.customers}</td>
+                  <td>{zone.activeMeters}</td>
+                  <td>{zone.monthlyConsumption.toFixed(1)}</td>
+                  <td>{zone.criticalAlerts}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </section>
   );
 }

@@ -1,10 +1,19 @@
-import { useContext, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { PieChart, Pie, Tooltip, ResponsiveContainer } from "recharts";
 import UsageChart from "../zone/components/UsageChart";
-import { AuthContext } from "../auth/session";
-import { groupUsage, periodBounds, type Period } from "./usage";
-import { useRows } from "./data";
+import { AuthContext, message } from "../auth/session";
+import { periodBounds, type Period } from "./usage";
 import ZoneMap from "./ZoneMap";
+import API from "../../services/http";
+
+type UsagePoint = { date: string; consumption: number };
+type UsageSeries = { points: { label: string; consumptionKwh: number | null }[] };
+type UserStatus = {
+  joinedInYear: number;
+  active: number;
+  deactivated: number;
+  availableYears: number[];
+};
 
 export default function Analytics({
   title,
@@ -14,24 +23,79 @@ export default function Analytics({
   map?: boolean;
 }) {
   const user = useContext(AuthContext)!;
-  const [period, setPeriod] = useState<Period>("Week"),
-    [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [period, setPeriod] = useState<Period>("Week");
+  const [date, setDate] = useState(new Date().toISOString().slice(0, 10));
+  const [usage, setUsage] = useState<UsagePoint[]>([]);
+  const [error, setError] = useState("");
+  const [loading, setLoading] = useState(true);
   const { start, end } = periodBounds(date, period);
-  const query = new URLSearchParams({
-    timestamp_gte: start.toISOString(),
-    timestamp_lte: new Date(+end - 1).toISOString(),
-  });
-  if (user.area === "zone") query.set("zoneId", String(user.zoneId));
-  if (user.area === "user") query.set("ownerId", String(user.id));
-  const readings = useRows("/readings", query.toString());
-  const points = groupUsage(
-    readings.rows.map((r) => ({
-      timestamp: r.timestamp,
-      consumption: r.consumption,
-    })),
-    date,
-    period,
-  );
+  const from = start.toISOString().slice(0, 10);
+  const to = new Date(+end - 1).toISOString().slice(0, 10);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setLoading(true);
+    setError("");
+
+    const load = async () => {
+      if (user.area === "user") {
+        const { data: meters } = await API.get<
+          { id: number; number: string }[]
+        >("/me/meters", { signal: controller.signal });
+        if (!meters.length) {
+          setUsage([]);
+          return;
+        }
+        const meter = meters[0];
+        const { data } = await API.get<{
+          current: UsageSeries;
+        }>(`/meters/${meter.id}/usage`, {
+          params: {
+            period: period.toLowerCase(),
+            asOf: date,
+            from,
+            to,
+          },
+          signal: controller.signal,
+        });
+        setUsage(
+          data.current.points.map((point) => ({
+            date: point.label,
+            consumption: Number(point.consumptionKwh ?? 0),
+          })),
+        );
+        return;
+      }
+
+      const { data } = await API.get<{
+        series: UsageSeries["points"];
+      }>("/reports/consumption", {
+        params: {
+          from,
+          to,
+          period: period.toLowerCase(),
+          ...(user.area === "zone" ? { zoneId: user.zoneId } : {}),
+        },
+        signal: controller.signal,
+      });
+      setUsage(
+        data.series.map((point) => ({
+          date: point.label,
+          consumption: Number(point.consumptionKwh ?? 0),
+        })),
+      );
+    };
+
+    load()
+      .catch((cause) => {
+        if (!controller.signal.aborted) setError(message(cause));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+    return () => controller.abort();
+  }, [user.area, user.zoneId, period, date, from, to]);
+
   return (
     <div className="md-stack">
       <h1>{title}</h1>
@@ -40,10 +104,10 @@ export default function Analytics({
           Period{" "}
           <select
             value={period}
-            onChange={(e) => setPeriod(e.target.value as Period)}
+            onChange={(event) => setPeriod(event.target.value as Period)}
           >
-            {["Day", "Week", "Month", "Year"].map((p) => (
-              <option key={p}>{p}</option>
+            {["Day", "Week", "Month", "Year"].map((value) => (
+              <option key={value}>{value}</option>
             ))}
           </select>
         </label>
@@ -52,35 +116,45 @@ export default function Analytics({
           <input
             type="date"
             value={date}
-            onChange={(e) => {
-              if (e.target.value) setDate(e.target.value);
+            onChange={(event) => {
+              if (event.target.value) setDate(event.target.value);
             }}
           />
         </label>
       </div>
-      {readings.error && <p role="alert">{readings.error}</p>}
-      <UsageChart
-        title="Electricity consumption"
-        usage={readings.rows.length ? points : []}
-      />
+      {error && <p role="alert">{error}</p>}
+      {loading ? (
+        <p>Loading usage data…</p>
+      ) : (
+        <UsageChart title="Electricity consumption" usage={usage} />
+      )}
       {map && <ZoneMap />}
       {user.area === "enterprise" && <UsersByYear />}
     </div>
   );
 }
+
 export function UsersByYear() {
   const [year, setYear] = useState(new Date().getFullYear());
-  const users = useRows(
-    "/users",
-    "createdAt_lte=" + year + "-12-31T23:59:59.999Z",
-  );
-  const inactive = users.rows.filter(
-    (u) =>
-      u.deactivatedAt && String(u.deactivatedAt).slice(0, 4) <= String(year),
-  ).length;
+  const [status, setStatus] = useState<UserStatus | null>(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    const controller = new AbortController();
+    API.get<{ userStatus: UserStatus }>("/reports/enterprise", {
+      params: { year },
+      signal: controller.signal,
+    })
+      .then(({ data }) => setStatus(data.userStatus))
+      .catch((cause) => {
+        if (!controller.signal.aborted) setError(message(cause));
+      });
+    return () => controller.abort();
+  }, [year]);
+
   const values = [
-    { name: "Active", value: users.total - inactive, fill: "#19795b" },
-    { name: "Deactivated", value: inactive, fill: "#aa4c41" },
+    { name: "Active", value: status?.active ?? 0, fill: "#19795b" },
+    { name: "Deactivated", value: status?.deactivated ?? 0, fill: "#aa4c41" },
   ];
   return (
     <section className="md-panel">
@@ -90,22 +164,23 @@ export function UsersByYear() {
         <input
           type="number"
           value={year}
-          onChange={(e) => setYear(Number(e.target.value))}
+          min={1900}
+          max={9998}
+          onChange={(event) => setYear(Number(event.target.value))}
         />
       </label>
-      <p>{values.map((v) => v.name + " " + v.value).join(" · ")}</p>
-      <ResponsiveContainer width="100%" height={180}>
-        <PieChart>
-          <Pie
-            data={values}
-            dataKey="value"
-            nameKey="name"
-            innerRadius={40}
-            outerRadius={72}
-          />
-          <Tooltip />
-        </PieChart>
-      </ResponsiveContainer>
+      {error && <p role="alert">{error}</p>}
+      {status && (
+        <>
+          <p>Joined: {status.joinedInYear} · Active: {status.active} · Deactivated: {status.deactivated}</p>
+          <ResponsiveContainer width="100%" height={180}>
+            <PieChart>
+              <Pie data={values} dataKey="value" nameKey="name" innerRadius={40} outerRadius={72} />
+              <Tooltip />
+            </PieChart>
+          </ResponsiveContainer>
+        </>
+      )}
     </section>
   );
 }
